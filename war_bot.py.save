@@ -1,0 +1,351 @@
+import sqlite3
+import random
+import asyncio
+import logging
+import datetime
+from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup, ReplyKeyboardMarkup, KeyboardButton
+from telegram.ext import ApplicationBuilder, CommandHandler, CallbackQueryHandler, MessageHandler, filters, ContextTypes
+
+TOKEN = "9045460292:AAHZGFjmMkuJtusUjKCgTLZK7Fu2So6w8fo"
+ 
+class WarDB:
+    def __init__(self):
+        self.conn = sqlite3.connect('war.db', check_same_thread=False)
+        self.cur = self.conn.cursor()
+        self.cur.execute('''CREATE TABLE IF NOT EXISTS users (
+            id INTEGER PRIMARY KEY, name TEXT, country TEXT, money INT, diamonds INT, 
+            oil INT, iron INT, gold INT, food INT, uranium INT, enriched_u INT,
+            lvl INT, defense_lvl INT, ground_army INT, created_at TEXT)''')
+        
+        self.cur.execute('''CREATE TABLE IF NOT EXISTS military (
+            id INTEGER PRIMARY KEY, 
+            m_short INT, m_mid INT, m_balistic INT, m_hypersonic INT,
+            d_recon INT, d_suicide INT, d_combat INT, d_stealth INT,
+            jet_fighter INT, jet_heavy INT, bomber INT, stealth_bomber INT,
+            warship INT, destroyer INT, submarine INT, aircraft_carrier INT,
+            def_shilka INT, def_s300 INT, def_s400 INT, def_iron_dome INT)''')
+        self.conn.commit()
+
+    def get(self, uid):
+        self.cur.execute("SELECT * FROM users WHERE id=?", (uid,))
+        u = self.cur.fetchone()
+        self.cur.execute("SELECT * FROM military WHERE id=?", (uid,))
+        m = self.cur.fetchone()
+        return u, m
+
+    def get_all_players(self):
+        self.cur.execute("SELECT id, name, country FROM users")
+        return self.cur.fetchall()
+
+    def reg(self, uid, name, country):
+        date_str = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        self.cur.execute("INSERT OR REPLACE INTO users VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                         (uid, name, country, 10000000, 500, 100000, 50000, 50000, 30000, 20000, 5000, 1, 3, 200, date_str))
+        self.cur.execute("INSERT OR REPLACE INTO military VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                         (uid, 500, 250, 80, 10, 20, 15, 10, 2, 30, 15, 10, 2, 10, 5, 3, 1, 5, 3, 1, 1))
+        self.conn.commit()
+
+    def update_user(self, uid, **kwargs):
+        for k, v in kwargs.items():
+            self.cur.execute(f"UPDATE users SET {k}=? WHERE id=?", (v, uid))
+        self.conn.commit()
+
+    def set_mil_col(self, uid, col_idx, val):
+        cols = ["id", "m_short", "m_mid", "m_balistic", "m_hypersonic", "d_recon", "d_suicide", "d_combat", "d_stealth", "jet_fighter", "jet_heavy", "bomber", "stealth_bomber", "warship", "destroyer", "submarine", "aircraft_carrier", "def_shilka", "def_s300", "def_s400", "def_iron_dome"]
+        col_name = cols[col_idx]
+        self.cur.execute(f"UPDATE military SET {col_name}=? WHERE id=?", (val, uid))
+        self.conn.commit()
+
+db = WarDB()
+COUNTRIES = ["🇩🇪 آلمان", "🇷🇺 شوروی", "🇺🇸 آمریکا", "🇬🇧 بریتانیا", "🇫🇷 فرانسه", "🇯🇵 ژاپن"]
+
+def main_reply_keyboard():
+    return ReplyKeyboardMarkup([
+        [KeyboardButton("💰 خزانه"), KeyboardButton("🛒 فروشگاه بزرگ")],
+        [KeyboardButton("📦 انبار استراتژیک"), KeyboardButton("🛠️ کارگاه پیشرفته (حمله)")],
+        [KeyboardButton("📊 تبادلات جهانی"), KeyboardButton("📢 بیانیه")],
+        [KeyboardButton("⚙️ پایگاه فرماندهی"), KeyboardButton("🛠️ پشتیبانی")],
+        [KeyboardButton("👥 دعوت از دوستان")]
+    ], resize_keyboard=True)
+
+async def send_dashboard(update: Update, context: ContextTypes.DEFAULT_TYPE, uid: int, edit=True):
+    u, m = db.get(uid)
+    if not u: return
+    txt = (
+        f"💰 **خزانه مالی و ذخایر کشور `{u[2]}`**\n"
+        f"━━━━━━━━━━━━━━━━━━━\n"
+        f"💵 پول نقد: `{u[3]:,}` $\n"
+        f"💎 الماس: `{u[4]:,}`\n"
+        f"🌾 غذا: `{u[8]:,}` | 🛢️ نفت: `{u[5]:,}`\n"
+        f"⛏️ آهن: `{u[6]:,}` | 🏆 طلا: `{u[7]:,}`\n"
+        f"☢️ اورانیوم: `{u[10]:,}`\n\n"
+        f"⚔️ **وضعیت تسلیحات کلیدی:**\n"
+        f"🛡️ پدافند: سطح `{u[12]}` | 🪖 ارتش زمینی: `{u[13]:,}`\n"
+        f"🚀 موشک‌ها: کوتاه‌برد `{m[1]}` | میان‌برد `{m[2]}` | بالستیک `{m[3]}`\n"
+        f"✈️ جنگنده‌ها: شکاری `{m[9]}` | سنگین `{m[10]}` | بمب‌افکن `{m[11]}`\n"
+        f"🚢 ناوگان: ناو جنگی `{m[13]}` | زیردریایی `{m[15]}`\n"
+    )
+    markup = main_reply_keyboard()
+    if edit and update.callback_query:
+        try:
+            await update.callback_query.message.edit_text(txt, parse_mode="Markdown")
+            await update.callback_query.message.reply_text("منوی فرماندهی:", reply_markup=markup)
+        except: pass
+    else:
+        await update.message.reply_text(txt, parse_mode="Markdown", reply_markup=markup)
+
+async def show_shop_main(update: Update, context: ContextTypes.DEFAULT_TYPE, edit=True):
+    kb = [
+        [InlineKeyboardButton("🚀 موشک‌ها و تسلیحات دوربرد", callback_data="shop_missiles")],
+        [InlineKeyboardButton("✈️ جنگنده‌ها و بمب‌افکن‌ها", callback_data="shop_jets")],
+        [InlineKeyboardButton("🚁 پهپادهای شناسایی و انتحاری", callback_data="shop_drones")],
+        [InlineKeyboardButton("🚢 ناوگان دریایی و زیردریایی", callback_data="shop_navy")],
+        [InlineKeyboardButton("🛡️ پدافند هوایی مدرن", callback_data="shop_defense")],
+        [InlineKeyboardButton("🛢️ منابع و زیرساخت‌ها", callback_data="shop_resources")],
+        [InlineKeyboardButton("🔙 بازگشت به منو", callback_data="main_menu")]
+    ]
+    txt = "🛒 **فروشگاه مرکزی تسلیحات و زیرساخت‌های استراتژیک**\nیک دسته‌بندی را انتخاب کنید:"
+    if edit and update.callback_query:
+        await update.callback_query.message.edit_text(txt, reply_markup=InlineKeyboardMarkup(kb), parse_mode="Markdown")
+    else:
+        await update.message.reply_text(txt, reply_markup=InlineKeyboardMarkup(kb), parse_mode="Markdown")
+
+async def start_war(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    uid = update.effective_user.id
+    players = db.get_all_players()
+    other_players = [p for p in players if p[0] != uid]
+    
+    if not other_players:
+        await update.message.reply_text("❌ در حال حاضر بازیکن دیگری در سرور نیست. از بخش «دعوت از دوستان» استفاده کنید.")
+        return
+    
+    kb = [[InlineKeyboardButton(f"🏳️ {p[2]} 👤 {p[1]}", callback_data=f"attack_{p[0]}")] for p in other_players]
+    kb.append([InlineKeyboardButton("🔙 بازگشت", callback_data="main_menu")])
+    
+    await update.message.reply_text("🎯 **انتخاب هدف نظامی:**\nکشور مورد نظر خود را برای تهاجم انتخاب کنید:", reply_markup=InlineKeyboardMarkup(kb), parse_mode="Markdown")
+
+async def cb(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    query = update.callback_query
+    uid = query.from_user.id
+    data = query.data
+    u, m = db.get(uid)
+    try: await query.answer()
+    except: pass
+
+    if data.startswith("country_"):
+        country = data.split("_", 1)[1]
+        name = update.effective_user.first_name
+        db.reg(uid, name, country)
+        await query.message.edit_text(f"✅ کشور قدرتمند `{country}` تأسیس شد!")
+        await send_dashboard(update, context, uid, edit=False)
+    elif data == "main_menu":
+        await send_dashboard(update, context, uid, edit=True)
+    elif data == "shop_main":
+        await show_shop_main(update, context, edit=True)
+    
+    # Shop Categories
+    elif data == "shop_missiles":
+        kb = [
+            [InlineKeyboardButton("🔹 موشک کوتاه‌برد (50,000 $)", callback_data="buy_m_short")],
+            [InlineKeyboardButton("🔸 موشک میان‌برد (130,000 $)", callback_data="buy_m_mid")],
+            [InlineKeyboardButton("💥 موشک بالستیک (350,000 $)", callback_data="buy_m_bal")],
+            [InlineKeyboardButton("☢️ موشک مافوق صوت (900,000 $)", callback_data="buy_m_hyp")],
+            [InlineKeyboardButton("🔙 بازگشت به فروشگاه", callback_data="shop_main")]
+        ]
+        await query.message.edit_text("🚀 **بخش موشک‌ها و تسلیحات استراتژیک:**", reply_markup=InlineKeyboardMarkup(kb), parse_mode="Markdown")
+    
+    elif data == "shop_jets":
+        kb = [
+            [InlineKeyboardButton("✈️ جنگنده شکاری (500,000 $)", callback_data="buy_jet_f")],
+            [InlineKeyboardButton("✈️ جنگنده سنگین (1,200,000 $)", callback_data="buy_jet_h")],
+            [InlineKeyboardButton("🛸 بمب‌افکن استراتژیک (2,500,000 $)", callback_data="buy_bomber")],
+            [InlineKeyboardButton("🛩️ بمب‌افکن رادارگریز (5,000,000 $)", callback_data="buy_stealth_b")],
+            [InlineKeyboardButton("🔙 بازگشت به فروشگاه", callback_data="shop_main")]
+        ]
+        await query.message.edit_text("✈️ **بخش ناوگان هوایی و بمب‌افکن‌ها:**", reply_markup=InlineKeyboardMarkup(kb), parse_mode="Markdown")
+
+    elif data == "shop_drones":
+        kb = [
+            [InlineKeyboardButton("🚁 پهپاد شناسایی (80,000 $)", callback_data="buy_d_rec")],
+            [InlineKeyboardButton("💥 پهپاد انتحاری (150,000 $)", callback_data="buy_d_sui")],
+            [InlineKeyboardButton("🤖 پهپاد رزمی (300,000 $)", callback_data="buy_d_com")],
+            [InlineKeyboardButton("🥷 پهپاد رادارگریز (700,000 $)", callback_data="buy_d_stl")],
+            [InlineKeyboardButton("🔙 بازگشت به فروشگاه", callback_data="shop_main")]
+        ]
+        await query.message.edit_text("🚁 **بخش انواع پهپادها:**", reply_markup=InlineKeyboardMarkup(kb), parse_mode="Markdown")
+
+    elif data == "shop_navy":
+        kb = [
+            [InlineKeyboardButton("🚢 ناو جنگی (1,500,000 $)", callback_data="buy_warship")],
+            [InlineKeyboardButton("🛥️ ناوچه استروید (3,000,000 $)", callback_data="buy_destroyer")],
+            [InlineKeyboardButton("🌊 زیردریایی اتمی (6,000,000 $)", callback_data="buy_sub")],
+            [InlineKeyboardButton("🛳️ ناو هواپیمابر (15,000,000 $)", callback_data="buy_carrier")],
+            [InlineKeyboardButton("🔙 بازگشت به فروشگاه", callback_data="shop_main")]
+        ]
+        await query.message.edit_text("🚢 **بخش ناوگان دریایی و زیردریایی:**", reply_markup=InlineKeyboardMarkup(kb), parse_mode="Markdown")
+
+    elif data == "shop_defense":
+        kb = [
+            [InlineKeyboardButton("🛡️ سامانه شیلکا (150,000 $)", callback_data="buy_def_sh")],
+            [InlineKeyboardButton("🛡️ پدافند S-300 (450,000 $)", callback_data="buy_def_s3")],
+            [InlineKeyboardButton("🛡️ پدافند S-400 (1,200,000 $)", callback_data="buy_def_s4")],
+            [InlineKeyboardButton("🛡️ گنبد آهنین (2,500,000 $)", callback_data="buy_def_iron")],
+            [InlineKeyboardButton("🔙 بازگشت به فروشگاه", callback_data="shop_main")]
+        ]
+        await query.message.edit_text("🛡️ **بخش پدافند هوایی و سپر موشکی:**", reply_markup=InlineKeyboardMarkup(kb), parse_mode="Markdown")
+
+    elif data == "shop_resources":
+        kb = [
+            [InlineKeyboardButton("🛢️ خرید 50,000 نفت (200,000 $)", callback_data="buy_res_oil")],
+            [InlineKeyboardButton("⛏️ خرید 30,000 آهن (150,000 $)", callback_data="buy_res_iron")],
+            [InlineKeyboardButton("🏆 خرید 10,000 طلا (500,000 $)", callback_data="buy_res_gold")],
+            [InlineKeyboardButton("☢️ خرید 2,000 اورانیوم (1,000,000 $)", callback_data="buy_res_uranium")],
+            [InlineKeyboardButton("🔙 بازگشت به فروشگاه", callback_data="shop_main")]
+        ]
+        await query.message.edit_text("🛢️ **بخش تامین منابع و زیرساخت‌ها:**", reply_markup=InlineKeyboardMarkup(kb), parse_mode="Markdown")
+
+    # Purchase handler
+    elif data.startswith("buy_"):
+        # Map keys to (Cost, DB_Type ('user' or 'mil'), Column_Index, Increment)
+        shopping_map = {
+            # Missiles
+            "m_short": (50000, 'mil', 1, 1),
+            "m_mid": (130000, 'mil', 2, 1),
+            "m_bal": (350000, 'mil', 3, 1),
+            "m_hyp": (900000, 'mil', 4, 1),
+            # Drones
+            "d_rec": (80000, 'mil', 5, 1),
+            "d_sui": (150000, 'mil', 6, 1),
+            "d_com": (300000, 'mil', 7, 1),
+            "d_stl": (700000, 'mil', 8, 1),
+            # Jets & Bombers
+            "jet_f": (500000, 'mil', 9, 1),
+            "jet_h": (1200000, 'mil', 10, 1),
+            "bomber": (2500000, 'mil', 11, 1),
+            "stealth_b": (5000000, 'mil', 12, 1),
+            # Navy
+            "warship": (1500000, 'mil', 13, 1),
+            "destroyer": (3000000, 'mil', 14, 1),
+            "sub": (6000000, 'mil', 15, 1),
+            "carrier": (15000000, 'mil', 16, 1),
+            # Defense
+            "def_sh": (150000, 'mil', 17, 1),
+            "def_s3": (450000, 'mil', 18, 1),
+            "def_s4": (1200000, 'mil', 19, 1),
+            "def_iron": (2500000, 'mil', 20, 1),
+            # Resources (User table columns: oil=5, iron=6, gold=7, uranium=10)
+            "res_oil": (200000, 'res', 5, 50000),
+            "res_iron": (150000, 'res', 6, 30000),
+            "res_gold": (500000, 'res', 7, 10000),
+            "res_uranium": (1000000, 'res', 10, 2000)
+        }
+        key = data.replace("buy_", "")
+        if key in shopping_map:
+            cost, target_table, col_idx, inc = shopping_map[key]
+            if u[3] < cost:
+                await query.answer("❌ موجودی پول نقد برای خرید این آیتم کافی نیست!", show_alert=True)
+            else:
+                db.update_user(uid, money=u[3]-cost)
+                u_fresh, m_fresh = db.get(uid)
+                if target_table == 'mil':
+                    current_val = m_fresh[col_idx]
+                    db.set_mil_col(uid, col_idx, current_val + inc)
+                elif target_table == 'res':
+                    user_cols = ["id", "name", "country", "money", "diamonds", "oil", "iron", "gold", "food", "uranium", "enriched_u", "lvl", "defense_lvl", "ground_army", "created_at"]
+                    col_name = user_cols[col_idx]
+                    current_val = u_fresh[col_idx]
+                    db.update_user(uid, **{col_name: current_val + inc})
+
+                await query.answer("✅ خرید با موفقیت انجام شد و به انبار اضافه شد!", show_alert=True)
+                await query.message.reply_text(f"✅ تجهیزات/منبع مورد نظر خریداری شد!\n💵 پول نقد باقی‌مانده: `{u_fresh[3]:,}` $", parse_mode="Markdown")
+
+    elif data.startswith("attack_"):
+        target_id = int(data.split("_")[1])
+        tu, tm = db.get(target_id)
+        if not tu:
+            await query.message.edit_text("❌ کشور مورد نظر از جدول حذف شده یا وجود ندارد.")
+            return
+
+        await query.message.edit_text(f"🚀 **عملیات تهاجم علیه `{tu[2]}` (`{tu[1]}`) آغاز شد...**\nنیروها در حال نبرد هستند.")
+        await asyncio.sleep(2)
+        
+        success_rate = random.uniform(0.5, 0.95)
+        if random.random() > success_rate:
+            await query.message.edit_text(f"🛡️ **عملیات ناموفق بود!**\nپدافند قدرتمند کشور `{tu[2]}` حملات را رهگیری و دفع کرد. ❌", parse_mode="Markdown")
+            return
+
+        damage_money = random.randint(200000, 800000)
+        damage_oil = random.randint(2000, 10000)
+        damage_army = random.randint(30, 150)
+        
+        new_money = max(0, tu[3] - damage_money)
+        new_oil = max(0, tu[5] - damage_oil)
+        new_army = max(0, tu[13] - damage_army)
+        db.update_user(target_id, money=new_money, oil=new_oil, ground_army=new_army)
+        
+        reward_money = int(damage_money * 0.3)
+        db.update_user(uid, money=u[3] + reward_money)
+
+        report = (
+            f"💥 **گزارش رسمی جنگ جهانی (پیروزی بزرگ)** 💥\n"
+            f"━━━━━━━━━━━━━━━━━━━\n"
+            f"🎯 **کشور هدف:** `{tu[2]}` (`{tu[1]}`)\n"
+            f"🛡 **وضعیت پدافند:** درهم شکسته شد ✅\n\n"
+            f"📊 **میزان خسارت وارده به دشمن:**\n"
+            f"💵 پول نقد: -`{damage_money:,}` $\n"
+            f"🛢️ ذخایر نفت: -`{damage_oil:,}`\n"
+            f"🪖 ارتش زمینی: -`{damage_army:,}` نفر\n\n"
+            f"💰 **غنائم غارت شده برای شما:** +`{reward_money:,}` $\n"
+            f"━━━━━━━━━━━━━━━━━━━\n"
+            f"✈️ **𝗪𝗼𝗿𝗹𝗱 𝗪𝗮𝗿 | فرماندهی عالی جنگ**"
+        )
+        await query.message.edit_text(report, parse_mode="Markdown")
+
+async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    uid = update.effective_user.id
+    u, m = db.get(uid)
+    if not u:
+        kb = [[InlineKeyboardButton(c, callback_data=f"country_{c}")] for c in COUNTRIES]
+        await update.message.reply_text("🌍 **به بازی استراتژیک جنگ جهانی خوش آمدید!**\nقدرت بزرگ خود را انتخاب کنید:", reply_markup=InlineKeyboardMarkup(kb), parse_mode="Markdown")
+    else:
+        await send_dashboard(update, context, uid, edit=False)
+
+async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    uid = update.effective_user.id
+    text = update.message.text
+    u, m = db.get(uid)
+    if not u: return
+
+    if text == "💰 خزانه":
+        await update.message.reply_text(f"💰 **موجودی نقد خزانه:**\n💵 `{u[3]:,}` $\n💎 الماس: `{u[4]:,}`", parse_mode="Markdown", reply_markup=main_reply_keyboard())
+    elif text == "🛒 فروشگاه بزرگ":
+        await show_shop_main(update, context, edit=False)
+    elif text == "⚙️ پایگاه فرماندهی":
+        await send_dashboard(update, context, uid, edit=False)
+    elif text == "🛠️ کارگاه پیشرفته (حمله)":
+        await start_war(update, context)
+    elif text == "📦 انبار استراتژیک":
+        await update.message.reply_text(f"📦 **انبار استراتژیک و منابع:**\n- نفت: `{u[5]:,}`\n- آهن: `{u[6]:,}`\n- طلا: `{u[7]:,}`\n- غلات: `{u[8]:,}`\n- اورانیوم: `{u[10]:,}`", parse_mode="Markdown", reply_markup=main_reply_keyboard())
+    elif text == "🛠️ پشتیبانی":
+        await update.message.reply_text("🛠️ بخش پشتیبانی: به زودی فعال می‌شود.", reply_markup=main_reply_keyboard())
+    elif text == "📢 بیانیه":
+        await update.message.reply_text("📢 آخرین اخبار و بیانیه‌های جهانی جنگ در اینجا منتشر خواهد شد.", reply_markup=main_reply_keyboard())
+    elif text == "📊 تبادلات جهانی":
+        await update.message.reply_text("📊 بازار جهانی و تبادل منابع به زودی...", reply_markup=main_reply_keyboard())
+    elif text == "👥 دعوت از دوستان":
+        await update.message.reply_text(f"👥 لینک دعوت اختصاصی شما:\n`https://t.me/Ghfghghutbot?start=ref_{uid}`", parse_mode="Markdown", reply_markup=main_reply_keyboard())
+    else:
+        await update.message.reply_text("دستور نامعتبر. از منوی زیر استفاده کنید:", reply_markup=main_reply_keyboard())
+
+def main():
+    app = ApplicationBuilder().token(TOKEN).build()
+    app.add_handler(CommandHandler("start", start))
+    app.add_handler(CallbackQueryHandler(cb))
+    app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handle_message))
+    print("🚀 World War Bot Running Successfully!")
+    app.run_polling(drop_pending_updates=True)
+
+if __name__ == '__main__':
+    main()
+    python war_bot.py
+
